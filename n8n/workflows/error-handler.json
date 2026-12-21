@@ -1,0 +1,47 @@
+{
+  "name": "LendLoop: error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a7585c22-5138-599a-a761-4412a1852faa",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns any failed LendLoop execution into a visible alert.\n// Swap the mock for Slack / email so failures never go unnoticed.\nconst e = $json.execution || {};\nconst wf = $json.workflow || {};\nconst msg = `[LendLoop] Workflow \"${wf.name}\" failed at node \"${e.lastNodeExecuted}\": ${(e.error && e.error.message) || 'unknown error'} (execution ${e.id}) ${e.url || ''}`;\nconsole.error(msg);\nreturn [{ json: { alert: msg, workflow: wf.name, executionId: e.id } }];\n"
+      },
+      "id": "f6787569-96b1-5d27-9412-1e1733ca7071",
+      "name": "Alert (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Alert (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}

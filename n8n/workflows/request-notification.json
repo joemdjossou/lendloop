@@ -1,0 +1,294 @@
+{
+  "name": "LendLoop: request notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "f8a2fb36-ef07-56fc-9d22-abc85c0e178f",
+      "name": "Webhook: request event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "bd79c97a-8ba7-5d91-99bc-fe663122c39d"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verifies the HMAC signature Convex puts on every webhook call.\n// Secret comes from the n8n environment, never from this workflow JSON.\nconst crypto = require('crypto');\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET;\nconst path = $env.LENDLOOP_REQUEST_WEBHOOK_PATH || '/webhook/lendloop-request';\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst header = String(headers['x-lendloop-signature'] || '');\n\n// Verify against the exact raw bytes Convex signed (Webhook node has \"Raw Body\" on).\nlet raw;\nif (item.binary && item.binary.data) {\n  raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n} else {\n  raw = JSON.stringify(item.json.body);\n}\n\nconst fail = (reason) => [{ json: { valid: false, reason } }];\nif (!secret) return fail('server_misconfigured');\nconst m = /^t=(\\d+),v1=([0-9a-f]{64})$/.exec(header);\nif (!m) return fail('missing_or_malformed_signature');\nconst t = Number(m[1]);\nif (Math.abs(Math.floor(Date.now() / 1000) - t) > 300) return fail('stale_timestamp');\n\nconst expected = crypto.createHmac('sha256', secret).update(`${t}.POST.${path}.${raw}`).digest('hex');\nconst ok = crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(m[2], 'hex'));\nif (!ok) return fail('bad_signature');\n\nlet payload;\ntry { payload = JSON.parse(raw); } catch (e) { return fail('invalid_json'); }\nreturn [{ json: { valid: true, payload } }];\n"
+      },
+      "id": "0c17b6fe-bc2c-5dcc-9438-ab64d45247e8",
+      "name": "Verify HMAC signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "v1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f9532af6-c8d7-53ed-9f1e-7615fa9fbd1f",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'unauthorized' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "c155cb6a-873d-5c6d-b158-0e95cce6d2a4",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convex retries deliveries (at-least-once), so drop events we've already handled.\n// Workflow static data persists between production executions.\nconst store = $getWorkflowStaticData('global');\nstore.seen = store.seen || [];\nconst key = $json.payload.idempotencyKey;\nconst duplicate = store.seen.includes(key);\nif (!duplicate) {\n  store.seen.push(key);\n  if (store.seen.length > 1000) store.seen = store.seen.slice(-1000);\n}\nreturn [{ json: { ...$json, duplicate } }];\n"
+      },
+      "id": "f6e7a119-3eda-50fb-9d12-8b05b6f7728c",
+      "name": "Drop duplicates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "d1",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b9a251fb-5189-590a-9d2f-6017ebee33d8",
+      "name": "Already handled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, duplicate: true } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "cf2f82bf-f67c-519e-a4df-059924fb21be",
+      "name": "Respond 200 (duplicate)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Data minimisation: the message uses only the recipient's name and email,\n// the tool name, dates and the other party's first name. Nothing else is forwarded.\nconst p = $json.payload;\nconst who = p.counterpartName;\nconst tool = p.loan.toolName;\nconst dates = `${p.loan.startDate} to ${p.loan.endDate}`;\nconst templates = {\n  'request.created': [`New request for your ${tool}`, `${who} would like to borrow your ${tool} (${dates}). Open LendLoop to approve or decline.`],\n  'request.approved': [`Your request for ${tool} was approved`, `${who} approved your request for the ${tool} (${dates}).`],\n  'request.declined': [`Your request for ${tool} was declined`, `${who} can't lend the ${tool} for ${dates} this time.`],\n  'request.cancelled': [`Request for ${tool} withdrawn`, `${who} withdrew their request for your ${tool}.`],\n  'loan.returned': [`${tool} marked as returned`, `${who} confirmed the ${tool} is back. Thanks for borrowing responsibly!`],\n};\nconst [subject, text] = templates[p.type] || [`LendLoop update`, `There's an update on ${tool}.`];\nreturn [{ json: { to: p.recipient.email, name: p.recipient.name, subject, text: `Hi ${p.recipient.name},\\n\\n${text}\\n\\nLendLoop`, eventId: p.eventId } }];\n"
+      },
+      "id": "314f5921-53c9-57b4-ac20-8efe1565a5ae",
+      "name": "Build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock notification channel: logs instead of sending.\n// Swap this node for Send Email / Slack / Discord with an n8n credential.\nconsole.log(`[LendLoop] to=${$json.to} subject=\"${$json.subject}\"`);\nreturn [{ json: { channel: 'mock', delivered: true, to: $json.to, subject: $json.subject, eventId: $json.eventId } }];\n"
+      },
+      "id": "95828103-2ce7-5770-9a27-fd218d7728d8",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "d4a457e4-dcd2-5b65-8050-8e876a4133e8",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        280
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook: request event": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Drop duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drop duplicates": {
+      "main": [
+        [
+          {
+            "node": "Already handled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already handled?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (duplicate)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build message": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "active": false
+}

@@ -1,0 +1,219 @@
+{
+  "name": "LendLoop: overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "691a8d2d-c361-59db-acf9-4f30b43f2193",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Signs the GET so Convex can verify the caller is this n8n instance.\nconst crypto = require('crypto');\nconst base = ($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/$/, '');\nif (!base || !$env.LENDLOOP_WEBHOOK_SECRET) throw new Error('LENDLOOP_CONVEX_SITE_URL / LENDLOOP_WEBHOOK_SECRET not set');\nconst path = '/n8n/overdue-loans';\nconst t = Math.floor(Date.now() / 1000);\nconst v1 = crypto.createHmac('sha256', $env.LENDLOOP_WEBHOOK_SECRET).update(`${t}.GET.${path}.`).digest('hex');\nreturn [{ json: { url: base + path, signature: `t=${t},v1=${v1}` } }];\n"
+      },
+      "id": "c8c1750d-375e-5364-9786-6f81475814d5",
+      "name": "Sign request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "35930293-9692-5efd-aa77-99c55cf07f2d",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per overdue loan. Convex already excludes loans reminded today,\n// so re-running this workflow does not message anyone twice.\nconst loans = $json.loans || [];\nreturn loans.map((l) => ({ json: l }));\n"
+      },
+      "id": "98401a96-440a-555b-816d-4edd13cc29b7",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Mock reminder channel. Swap for Send Email / Slack with an n8n credential.\n// Catches its own failure so the outcome is still written back as \"failed\".\ntry {\n  const days = $json.daysOverdue;\n  const subject = `Reminder: please return the ${$json.toolName}`;\n  const text = `Hi ${$json.borrower.name}, the ${$json.toolName} was due back on ${$json.endDate} (${days} day${days === 1 ? '' : 's'} ago). Please arrange the return with the lender.`;\n  console.log(`[LendLoop] reminder to=${$json.borrower.email} subject=\"${subject}\"`);\n  return { json: { loanId: $json.loanId, reminderDate: $json.reminderDate, status: 'sent', text } };\n} catch (e) {\n  return { json: { loanId: $json.loanId, reminderDate: $json.reminderDate, status: 'failed', error: String(e.message || e) } };\n}\n"
+      },
+      "id": "77b8fa88-9002-5a7a-817e-e1b8b2604cfa",
+      "name": "Send reminder (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Signs the write-back. Body is sent byte-for-byte as signed (raw body).\nconst crypto = require('crypto');\nconst base = ($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/$/, '');\nconst path = '/n8n/reminder-status';\nconst body = JSON.stringify({\n  loanId: $json.loanId,\n  reminderDate: $json.reminderDate,\n  status: $json.status,\n  ...($json.error ? { error: $json.error } : {}),\n});\nconst t = Math.floor(Date.now() / 1000);\nconst v1 = crypto.createHmac('sha256', $env.LENDLOOP_WEBHOOK_SECRET).update(`${t}.POST.${path}.${body}`).digest('hex');\nreturn { json: { url: base + path, body, signature: `t=${t},v1=${v1}` } };\n"
+      },
+      "id": "c0b67b47-03a5-528b-b402-f57eb1f78eb4",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "c7b7e9c5-4bfa-58f1-b18a-5a553d6722e0",
+      "name": "Write reminder status to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Every day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign request": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans": {
+      "main": [
+        [
+          {
+            "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per loan": {
+      "main": [
+        [
+          {
+            "node": "Send reminder (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder (mock)": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Write reminder status to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "UTC"
+  },
+  "pinData": {},
+  "active": false
+}
