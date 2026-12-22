@@ -1,6 +1,6 @@
 "use client";
 
-import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
+import { Show, SignInButton, UserButton } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -24,7 +24,7 @@ export default function Nav() {
           <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand-600 text-sm text-white">L</span>
           LendLoop
         </Link>
-        <SignedIn>
+        <Show when="signed-in">
           <nav className="hidden gap-1 sm:flex">
             {all.map((l) => (
               <Link
@@ -39,14 +39,14 @@ export default function Nav() {
             ))}
           </nav>
           <UserButton />
-        </SignedIn>
-        <SignedOut>
+        </Show>
+        <Show when="signed-out">
           <SignInButton mode="modal">
             <button className="btn-primary">Sign in</button>
           </SignInButton>
-        </SignedOut>
+        </Show>
       </div>
-      <SignedIn>
+      <Show when="signed-in">
         <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-4 pb-2 sm:hidden">
           {all.map((l) => (
             <Link key={l.href} href={l.href} className="whitespace-nowrap rounded-lg px-3 py-1 text-sm text-stone-600">
@@ -54,7 +54,7 @@ export default function Nav() {
             </Link>
           ))}
         </nav>
-      </SignedIn>
+      </Show>
     </header>
   );
 }

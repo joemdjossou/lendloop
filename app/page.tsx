@@ -1,6 +1,6 @@
 "use client";
 
-import { SignedIn, SignedOut, SignInButton } from "@clerk/nextjs";
+import { Show, SignInButton } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import Link from "next/link";
 import { api } from "@/convex/_generated/api";
@@ -18,16 +18,16 @@ export default function Home() {
           A neighborhood board for sharing drills, ladders, tents and stand mixers instead of buying them twice.
         </p>
         <div className="mt-6">
-          <SignedOut>
+          <Show when="signed-out">
             <SignInButton mode="modal">
               <button className="btn bg-white px-4 py-2 text-brand-700 hover:bg-brand-50">Sign in to lend or borrow</button>
             </SignInButton>
-          </SignedOut>
-          <SignedIn>
+          </Show>
+          <Show when="signed-in">
             <Link href="/tools" className="btn bg-white px-4 py-2 text-brand-700 hover:bg-brand-50">
               Browse tools
             </Link>
-          </SignedIn>
+          </Show>
         </div>
       </section>
 
